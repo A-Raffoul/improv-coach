@@ -83,7 +83,7 @@ claude-header,.top{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
     <div class="viz"><canvas id="roll" aria-label="Rising piano roll of the notes you play"></canvas><svg id="kb" viewBox="0 0 360 66" role="img" aria-label="Keyboard showing the notes you play"></svg></div>
     <div class="meter" aria-hidden="true"><i id="lvl"></i></div>
     <p id="status" class="status" role="status">Stand your phone on the music desk, tap Start listening, then play a chord.</p>
-    <div class="legend"><span><b style="background:var(--steal)"></b>Left hand</span><span><b style="background:var(--sred)"></b>Right hand, chord tone</span><span><b style="background:var(--sbrass)"></b>Scale or blue note</span><span><b style="background:var(--sviolet)"></b>Approach note</span><span><b style="background:var(--sgrey)"></b>Outside</span></div>
+    <div class="legend"><span><b style="background:var(--steal)"></b>Left hand</span><span><b style="background:var(--sred)"></b>Right hand, chord tone</span><span><b style="background:var(--sbrass)"></b>Scale or blue note</span><span><b style="background:var(--sviolet)"></b>Approach note</span><span><b style="background:var(--sgrey)"></b>Outside</span><span><b style="background:var(--sbrass);border-radius:50%"></b>Dots: notes to aim for</span></div>
   </div>
 </section>
 
@@ -105,6 +105,33 @@ label.file input{position:absolute;opacity:0;width:1px;height:1px}
 .prog{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:12px}
 .prog i{display:block;height:100%;width:0;background:var(--teal)}
 </style>
+<style>
+.les{border-bottom:1px solid var(--line)}
+.les a{color:var(--teal)}
+.plan{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 18px;padding:0;list-style:none;counter-reset:s}
+.plan li{counter-increment:s;padding:6px 12px;border-radius:999px;background:var(--card);border:1.5px solid var(--line);font-size:14px;font-weight:650}
+.plan li::before{content:counter(s) ". ";color:var(--red)}
+.lgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px}
+.lcard{padding:18px;border-radius:14px;background:var(--card);border:1.5px solid var(--line);display:flex;flex-direction:column;gap:8px}
+.lcard.on{border-color:var(--red)}
+.lcard h3{margin:0}
+.lcard .when{font-size:14px;color:var(--mute);margin:0}
+.lcard ul{margin:0;padding-left:20px}
+.lcard li{margin-bottom:4px}
+.lcard .notes{font-weight:700;color:var(--brass);margin:0}
+.lcard .chk{font-size:14px;color:var(--mute);margin:0}
+.lcard button{margin-top:auto;align-self:flex-start}
+</style>
+<section class="band les" id="lessons">
+  <div class="wrap">
+    <h2>Lessons</h2>
+    <p>A 20-minute jazz session in five steps. Tap Load to set up a step, then start a take. The notes use the key you pick under Exercise.</p>
+    <ol class="plan" id="plan"></ol>
+    <div class="lgrid" id="lgrid"></div>
+    <p class="small" style="margin-top:14px">Adapted from <a href="https://www.danpianostudio.com/post/jazz-piano-improvisation-exercises" target="_blank" rel="noopener">Dan's Piano Studio's jazz improvisation exercises</a>.</p>
+  </div>
+</section>
+
 <section class="band ex" id="exercise">
   <div class="wrap">
     <h2>Exercise</h2>
@@ -634,8 +661,20 @@ ul.tips{padding-left:20px;margin:0}ul.tips li{margin-bottom:8px}
     guide: { name: 'Hit the 3rd or 7th at every chord change' },
     space: { name: 'Play 2 bars, rest 2 bars' },
     three: { name: 'At most 3 notes per bar' },
-    offbeat: { name: 'Start every phrase off the beat' }
+    offbeat: { name: 'Start every phrase off the beat' },
+    blues: { name: 'Only the 6 blues-scale notes' },
+    motif: { name: 'Short motifs: 3 to 5 notes, then vary them' },
+    target: { name: 'End each bar on the 3rd or 7th' },
+    approach: { name: 'Reach chord tones from a semitone away' },
+    nonstop: { name: 'Never stop: play through every bar' }
   };
+  const BLUES = [0, 3, 5, 6, 7, 10];
+  function guideTones(ch) {
+    const t = TYPES[ch.type] || [];
+    const third = t.includes(4) ? 4 : t.includes(3) ? 3 : 4;
+    const sev = t.includes(10) ? 10 : t.includes(11) ? 11 : t.includes(9) ? 9 : -1;
+    return [third, sev].filter((x) => x >= 0).map((x) => mod12(ch.root + x));
+  }
   const IV_NAMES = ['R', '♭9', '9', '♭3', '3', '11', '♯11', '5', '♭13', '6', '♭7', '7'];
   const DEG_NAMES = ['1', '♭2', '2', '♭3', '3', '4', '♯4', '5', '♭6', '6', '♭7', '7'];
 
@@ -744,7 +783,7 @@ ul.tips{padding-left:20px;margin:0}ul.tips li{margin-bottom:8px}
     // RH note choice, rhythm and phrasing
     const cls = { ct: 0, sc: 0, bl: 0, out: 0, app: 0 };
     const ivCount = new Array(12).fill(0), degCount = new Array(12).fill(0);
-    let onBeat = 0, onAnd = 0, other = 0, repeats = 0, leaps = [];
+    let onBeat = 0, onAnd = 0, other = 0, repeats = 0, leaps = [], ctN = 0, ctAppr = 0, bluesN = 0;
     const rhClasses = [];
     rhE.forEach((e, i) => {
       const p = pos(e.t);
@@ -757,6 +796,8 @@ ul.tips{padding-left:20px;margin:0}ul.tips li{margin-bottom:8px}
         if (nxt && nxt.t - e.t < 0.6 && Math.abs(nxt.m - e.m) === 1 && classify(nxt.m, chordAt(pos(nxt.t))) === 'ct') k = 'app';
       }
       cls[k]++; rhClasses.push(k);
+      if (k === 'ct') { ctN++; const pv = rhE[i - 1]; if (pv && e.t - pv.t < 0.6 && Math.abs(e.m - pv.m) === 1) ctAppr++; }
+      if (BLUES.includes(mod12(e.m - ex.key))) bluesN++;
       ivCount[mod12(e.m - ch.root)]++; degCount[mod12(e.m - ex.key)]++;
       const fr = ((p % 1) + 1) % 1;
       if (fr < 0.12 || fr > 0.88) onBeat++; else if (Math.abs(fr - 0.5) < 0.12) onAnd++; else other++;
@@ -792,6 +833,20 @@ ul.tips{padding-left:20px;margin:0}ul.tips li{margin-bottom:8px}
     if (rule === 'offbeat') {
       const off = phrases.filter((p) => { const fr = ((p.start % 1) + 1) % 1; return fr > 0.15 && fr < 0.85; }).length;
       focus = { label: 'Phrases that started off the beat', score: pct(off, phrases.length), of: phrases.length + ' phrases' };
+    }
+    if (rule === 'blues') focus = { label: 'Notes from the blues scale', score: pct(bluesN, nRH), of: nRH + ' notes' };
+    if (rule === 'motif') focus = { label: 'Phrases of 3 to 5 notes', score: pct(phrases.filter((p) => p.n >= 3 && p.n <= 5).length, phrases.length), of: phrases.length + ' phrases' };
+    if (rule === 'approach') focus = { label: 'Chord tones reached from a semitone away', score: pct(ctAppr, ctN), of: ctN + ' chord tones' };
+    if (rule === 'nonstop') focus = { label: 'Bars you kept playing through', score: pct(barInfo.filter((b) => b.rh > 0).length, bars), of: bars + ' bars' };
+    if (rule === 'target') {
+      let ok = 0, n = 0;
+      for (let b = 0; b < bars; b++) {
+        const inBar = rhE.filter((e) => { const p = pos(e.t); return p >= b * 4 && p < b * 4 + 4; });
+        if (!inBar.length) continue;
+        n++;
+        if (guideTones(chords[b % chords.length]).includes(mod12(inBar[inBar.length - 1].m))) ok++;
+      }
+      focus = { label: 'Bars that ended on the 3rd or 7th', score: pct(ok, n), of: n + ' bars with notes' };
     }
 
     // independence: does LH timing or accuracy slip when RH is busy?
@@ -835,7 +890,7 @@ ul.tips{padding-left:20px;margin:0}ul.tips li{margin-bottom:8px}
     };
   }
 
-  const API = { Engine, FFT, PC, noteName, midiHz, mod12, nameChord, TYPES, PROGS, LH, RH, SCALES, barChords, classify, analyseTake, fitGrid, IV_NAMES, DEG_NAMES };
+  const API = { Engine, FFT, PC, noteName, midiHz, mod12, nameChord, TYPES, PROGS, LH, RH, SCALES, barChords, classify, analyseTake, fitGrid, IV_NAMES, DEG_NAMES, BLUES, guideTones };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.PianoEngine = API;
 })(typeof self !== 'undefined' ? self : this);
 
@@ -858,7 +913,7 @@ const S = {
 let history = store.get('improv.history', []);
 let lastReport = null, lastEvents = null, lastMeta = null;
 const POP_LH = ['roots1', 'roots13', 'pulse4', 'pulse8', 'arp'], JAZZ_LH = ['roots1', 'roots13', 'shell1', 'charleston', 'guide13'];
-const POP_RH = ['free', 'land', 'space', 'three', 'offbeat'], JAZZ_RH = ['free', 'land', 'guide', 'space', 'three', 'offbeat'];
+const POP_RH = ['free', 'land', 'blues', 'motif', 'approach', 'space', 'three', 'offbeat', 'nonstop'], JAZZ_RH = ['free', 'land', 'guide', 'target', 'blues', 'motif', 'approach', 'space', 'three', 'offbeat', 'nonstop'];
 const KEYS = ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
 const SC = { L: '#38c6bf', ct: '#ff4d5e', sc: '#e6b54f', bl: '#e6b54f', app: '#a58fff', out: '#77777f' };
 
@@ -890,6 +945,17 @@ function paintKeys(active, split, targetPcs) {
   litPrev = now;
   for (let m = LO; m <= HI; m++) { const d = $('d' + m); const on = !!targetPcs && m >= split && targetPcs.includes(P.mod12(m)); if (d.hasAttribute('hidden') === on) d.toggleAttribute('hidden', !on); }
 }
+
+/* ---------- notes to aim for ---------- */
+const pcNames = (pcs) => pcs.map((p) => KEYS[p]).join(' ');
+const bluesPcs = (ex) => P.BLUES.map((x) => P.mod12(ex.key + x));
+const usesBlues = (ex) => ex.rh === 'blues' || ex.rh === 'motif';
+function aimPcs(ex, ch) {
+  if (usesBlues(ex)) return bluesPcs(ex);
+  if (ex.rh === 'guide' || ex.rh === 'target') return P.guideTones(ch);
+  return ch.pcs;
+}
+const idlePcs = () => (usesBlues(S.ex) ? bluesPcs(S.ex) : null);
 
 /* ---------- rising roll ---------- */
 const roll = $('roll'), rctx = roll.getContext('2d');
@@ -964,7 +1030,7 @@ function stopListening() {
   stream = null;
   try { wake && wake.release(); } catch (e) { /* ignore */ }
   $('listen').textContent = 'Start listening'; $('listen').classList.remove('on');
-  paintKeys([], S.ex.split, null); $('lvl').style.width = '0';
+  paintKeys([], S.ex.split, idlePcs()); $('lvl').style.width = '0';
   status('Stopped listening.');
 }
 $('listen').addEventListener('click', () => (listening ? stopListening() : startListening()));
@@ -999,7 +1065,7 @@ function loop() {
     $('chord').classList.toggle('dim', now - lastSound > 1.5 || !shownChord);
     $('heard').textContent = r.active.slice(0, 7).map(P.noteName).join(' · ');
     const tc = take && now >= take.t0 - 4 * take.beat ? take.chords[Math.max(0, Math.floor((now - take.t0) / (4 * take.beat))) % take.chords.length] : null;
-    paintKeys(r.active, S.ex.split, tc ? tc.pcs : null);
+    paintKeys(r.active, S.ex.split, tc ? aimPcs(take.ex, tc) : idlePcs());
     if (cal) calTick(now);
   }
   if (take) takeTick(now);
@@ -1011,6 +1077,7 @@ function onEvent(e, now) {
   const hand = e.m < S.ex.split ? 'L' : 'R';
   let cls = 'ct';
   if (take && hand === 'R') { const p = (e.t - latency() - take.t0) / take.beat; if (p > -0.5) cls = P.classify(e.m, take.chords[Math.max(0, Math.floor(p / 4)) % take.chords.length]); }
+  if (take && hand === 'R' && take.ex.rh === 'blues' && !bluesPcs(take.ex).includes(P.mod12(e.m))) cls = 'out';
   for (const n of rollNotes) if (n.m === e.m && !n.t1) n.t1 = e.t;
   rollNotes.push({ m: e.m, t0: e.t, t1: 0, hand, cls });
   if (take) take.events.push({ t: e.t, m: e.m, s: e.s });
@@ -1057,7 +1124,8 @@ function takeTick(now) {
   if (p < 0) { $('barNo').textContent = 'Count-in ' + (Math.floor(p) + 5); }
   else $('barNo').textContent = 'Bar ' + Math.min(t.bars, bi + 1) + ' of ' + t.bars;
   const cur = t.chords[Math.max(0, bi) % t.chords.length], nxt = t.chords[(Math.max(0, bi) + 1) % t.chords.length];
-  $('tgt').textContent = cur.name; $('tgtNext').textContent = bi + 1 < t.bars ? 'Next ' + nxt.name : 'Last bar';
+  const aim = t.ex.rh === 'guide' || t.ex.rh === 'target' ? 'Aim ' + pcNames(P.guideTones(cur)) + ' · ' : '';
+  $('tgt').textContent = cur.name; $('tgtNext').textContent = aim + (bi + 1 < t.bars ? 'Next ' + nxt.name : 'Last bar');
   [...$('chart').children].forEach((c, i) => c.classList.toggle('now', i === Math.max(0, bi) % t.chords.length));
   if (now > t.end + 0.35) finishTake(false);
 }
@@ -1314,6 +1382,55 @@ function renderHistory() {
 $('clearHist').addEventListener('click', () => { history = []; store.set('improv.history', history); renderHistory(); });
 addEventListener('claude:export', (e) => e.detail.setRows('#hist', history.slice().reverse().map((h) => ({ When: h.when, Exercise: exText(h.ex), 'Left-hand spread': '±' + h.rep.lh.sdMs + ' ms', 'Chord tones': h.rep.rh.chordTonePct + '%', Focus: h.rep.focus ? h.rep.focus.score + '%' : '' }))));
 
+/* ---------- lessons ---------- */
+const LESSONS = [
+  { id: 'blues', title: 'Blues scale', mins: '5 min', ex: { style: 'jazz', prog: 'blues', bpm: 60, bars: 32, bpc: 1, lh: 'roots1', rh: 'blues' },
+    how: ['Before the take, play the scale slowly up and down: one octave, then two, until you don’t need to look.', 'Then improvise with only those six notes, in any order.', 'Hold some notes, leave rests, and start a few phrases on beat 2.'],
+    check: 'notes from the blues scale close to 100%, and a few silent bars.' },
+  { id: 'motif', title: 'Motif and answer', mins: '5 min', ex: { style: 'jazz', prog: 'blues', bpm: 60, bars: 32, bpc: 1, lh: 'roots1', rh: 'motif' },
+    how: ['Play a short idea of 3 or 4 notes.', 'Play it again with one change: where it starts, its rhythm or its last note.', 'Then answer it with a different phrase. Keep the rhythm the same through the first 4 bars.'],
+    check: 'most phrases 3 to 5 notes long. Listen back for clutter.' },
+  { id: 'target', title: 'Guide-tone targets', mins: '5 min', ex: { style: 'jazz', prog: 'ii-v-i', bpm: 60, bars: 16, bpc: 1, lh: 'roots1', rh: 'target' },
+    how: ['In each bar, play 3 to 5 notes and end on the 3rd or 7th of that bar’s chord.', 'If you hesitate, lower the tempo.', 'Next stage: switch the focus to “Hit the 3rd or 7th at every chord change”, so each phrase lands on beat 1 of the next chord.'],
+    check: 'bars that ended on the 3rd or 7th.' },
+  { id: 'approach', title: 'Approach notes', mins: 'Alternate days, in place of step 3', ex: { style: 'jazz', prog: 'dorian', bpm: 60, bars: 16, bpc: 1, lh: 'roots1', rh: 'approach' },
+    how: ['Pick a chord tone and reach it from a semitone below, a semitone above, or both (for E: D♯ F E).', 'Swing the 8ths (long-short) and try starting phrases off the beat.', 'Change the key each round until you’ve covered all 12.'],
+    check: 'chord tones reached from a semitone away.' },
+  { id: 'nonstop', title: 'Never stop', mins: '3 min', ex: { style: 'jazz', prog: 'blues', bpm: 64, bars: 32, bpc: 1, lh: 'roots1', rh: 'nonstop' },
+    how: ['Keep playing through all 32 bars (2 minutes at 64 bpm), whatever happens.', 'If a note clashes, play it again or slide it a semitone so it fits.', 'Judge it afterwards from the report, not while you play. Harder: switch the focus to “Start every phrase off the beat”.'],
+    check: 'bars you kept playing through at 100%.' },
+  { id: 'listen', title: 'Listen back', mins: '2 min',
+    how: ['Read the report for your last take, or replay your recording.', 'Find one spot that worked and one that clashed or felt cluttered.', 'Choose one change for next time, like fewer notes or more rests. Copy the take for Claude for a second opinion.'],
+    tip: 'Move to a new key each week. A realistic first goal: one full chorus over the blues within a month.' }
+];
+function lessonNotes(l) {
+  if (!l.ex) return '';
+  const ex = Object.assign({}, S.ex, l.ex);
+  const chords = P.barChords(Object.assign({}, ex, { bpc: 1 })).bars;
+  const uniq = chords.filter((c, i) => chords.findIndex((q) => q.name === c.name) === i);
+  if (usesBlues(ex)) return `Notes: ${pcNames(bluesPcs(ex))} (${KEYS[ex.key]} blues scale)`;
+  if (ex.rh === 'nonstop') return `Safe notes: ${pcNames(bluesPcs(ex))} (${KEYS[ex.key]} blues scale)`;
+  if (ex.rh === 'target') return 'Targets: ' + uniq.map((c) => c.name + ' ' + pcNames(P.guideTones(c))).join(' · ');
+  if (ex.rh === 'approach') return 'Targets: ' + uniq.map((c) => c.name + ' ' + pcNames(c.pcs)).join(' · ');
+  return '';
+}
+function renderLessons() {
+  $('plan').innerHTML = LESSONS.filter((l) => l.id !== 'approach').map((l) => `<li>${esc(l.title)} · ${esc(l.mins)}</li>`).join('');
+  $('lgrid').innerHTML = LESSONS.map((l, i) => {
+    const on = !!l.ex && Object.keys(l.ex).every((k) => S.ex[k] === l.ex[k]);
+    const notes = lessonNotes(l);
+    return `<article class="lcard${on ? ' on' : ''}"><h3>${esc(l.title)}</h3><p class="when">${esc(l.mins)}</p><ul>${l.how.map((h) => `<li>${esc(h)}</li>`).join('')}</ul>` +
+      (notes ? `<p class="notes">${esc(notes)}</p>` : '') +
+      (l.check ? `<p class="chk">Check: ${esc(l.check)}</p>` : '') + (l.tip ? `<p class="chk">${esc(l.tip)}</p>` : '') +
+      (l.ex ? `<button type="button"${on ? '' : ' class="pri"'} data-l="${i}">${on ? 'Loaded' : 'Load'}</button>` : '') + '</article>';
+  }).join('');
+}
+$('lgrid').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-l]'); if (!b) return;
+  S.ex = Object.assign({}, S.ex, LESSONS[+b.dataset.l].ex); saveEx(); syncControls();
+  $('exercise').scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
+
 /* ---------- controls ---------- */
 function opts(sel, list, val) { $(sel).innerHTML = list.map(([v, t]) => `<option value="${esc(v)}">${esc(t)}</option>`).join(''); $(sel).value = String(val); }
 function saveEx() { store.set('improv.ex', S.ex); snap(); }
@@ -1335,7 +1452,12 @@ function syncControls() {
   const chords = P.barChords(Object.assign({}, ex, { bpc: 1 })).bars;
   $('chart').innerHTML = chords.map((c) => `<span>${esc(c.name)}</span>`).join('');
   const c0 = chords[0], nm = (pcs) => pcs.map((p) => KEYS[p]).join(' ');
-  $('guide').textContent = `Over ${c0.name}: chord tones ${nm(c0.pcs)} · scale ${nm(c0.scale)}${c0.blue.length ? ' · blue notes ' + nm(c0.blue) : ''}.`;
+  const uniq = chords.filter((c, i) => chords.findIndex((q) => q.name === c.name) === i);
+  $('guide').textContent = usesBlues(ex) ? `Blues scale in ${KEYS[ex.key]}: ${nm(bluesPcs(ex))}. The dots on the keyboard show where they are.`
+    : ex.rh === 'guide' || ex.rh === 'target' ? `3rds and 7ths to aim for: ${uniq.map((c) => c.name + ' ' + nm(P.guideTones(c))).join(' · ')}.`
+    : `Over ${c0.name}: chord tones ${nm(c0.pcs)} · scale ${nm(c0.scale)}${c0.blue.length ? ' · blue notes ' + nm(c0.blue) : ''}.`;
+  if (!listening) paintKeys([], ex.split, idlePcs());
+  renderLessons();
   $('exLine').textContent = `Left hand: ${P.LH[ex.lh].name.toLowerCase()}. Right hand: ${P.RH[ex.rh].name.toLowerCase()}.`;
 }
 const setEx = (k, v) => { S.ex[k] = v; saveEx(); syncControls(); };
