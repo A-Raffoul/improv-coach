@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Improv coach</title>
-<meta name="claude:search" content="A piano practice tool that listens through the microphone and shows the notes and chord being played on a keyboard with a rising piano roll. It runs improvisation exercises over pop and jazz chord loops with a click, checks left-hand timing and right-hand note choice, and gives feedback after each take. A lessons section walks through a 20-minute jazz session: blues scale, motifs, guide-tone targets, approach notes and a non-stop take, with the notes to use shown on the keyboard. It can also analyse an uploaded recording. Similar to a chord detector, a Synthesia-style note display or a practice coach.">
+<meta name="claude:search" content="A piano practice tool that listens through the microphone and shows the notes and chord being played on a keyboard with a rising piano roll. It runs improvisation exercises over pop and jazz chord loops with a click, checks left-hand timing and right-hand note choice, and gives feedback after each take. A lessons section walks through a 20-minute jazz session: blues scale, motifs, guide-tone targets, approach notes and a non-stop take, with sheet music for each step in the chosen key and the notes to use shown on the keyboard. It can also analyse an uploaded recording. Similar to a chord detector, a Synthesia-style note display or a practice coach.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap" rel="stylesheet">
@@ -121,6 +121,9 @@ label.file input{position:absolute;opacity:0;width:1px;height:1px}
 .lcard .notes{font-weight:700;color:var(--brass);margin:0}
 .lcard .chk{font-size:14px;color:var(--mute);margin:0}
 .lcard button{margin-top:auto;align-self:flex-start}
+.lgrid{grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr))}
+.sheet{margin:2px -4px 4px;color:var(--ink)}
+.sheet svg{display:block}
 </style>
 <section class="band les" id="lessons">
   <div class="wrap">
@@ -260,6 +263,7 @@ ul.tips{padding-left:20px;margin:0}ul.tips li{margin-bottom:8px}
   </div>
 </section>
 
+<script src="https://cdn.jsdelivr.net/npm/abcjs@6.7.3/dist/abcjs-basic-min.js" id="abcjsLib" async></script>
 <script>
 /* Piano listening engine + improv theory/analysis.
    Works in the browser (window.PianoEngine) and in Node (module.exports). */
@@ -949,6 +953,8 @@ function paintKeys(active, split, targetPcs) {
 /* ---------- notes to aim for ---------- */
 const pcNames = (pcs) => pcs.map((p) => KEYS[p]).join(' ');
 const bluesPcs = (ex) => P.BLUES.map((x) => P.mod12(ex.key + x));
+const FLATS = ['C', 'D♭', 'D', 'E♭', 'E', 'F', 'G♭', 'G', 'A♭', 'A', 'B♭', 'B'];
+const bluesNames = (ex) => P.BLUES.map((x) => (x === 6 ? FLATS : KEYS)[P.mod12(ex.key + x)]).join(' ');
 const usesBlues = (ex) => ex.rh === 'blues' || ex.rh === 'motif';
 function aimPcs(ex, ch) {
   if (usesBlues(ex)) return bluesPcs(ex);
@@ -1403,13 +1409,59 @@ const LESSONS = [
     how: ['Read the report for your last take, or replay your recording.', 'Find one spot that worked and one that clashed or felt cluttered.', 'Choose one change for next time, like fewer notes or more rests. Copy the take for Claude for a second opinion.'],
     tip: 'Move to a new key each week. A realistic first goal: one full chorus over the blues within a month.' }
 ];
+/* Sheet music, written in C (ABC notation, one string per bar) and transposed when drawn. */
+const SHEETS = {
+  blues: { rh: ['"C7"c2 _e2 f2 _g2', 'g2 _b2 c\'4', '_b2 g2 _g2 f2', '_e2 c2 z4'] },
+  motif: { rh: ['"C7"z2 "_motif"G2 _B2 c2', '"F7"z8', '"C7"z2 "_vary the end"G2 _B2 _e2', '"C7"c2 "_answer"_BG _G2 z2'],
+    lh: ['C,2 z6', 'F,,2 z6', 'C,2 z6', 'C,2 z6'] },
+  target: { rh: ['"Dm7"z2 d e "_3rd"f4', '"G7"z2 g a "_7th"f4', '"Cmaj7"z2 g f "_3rd"e4', '"Cmaj7"z2 d c "_7th"B4'],
+    lh: ['D,2 z6', 'G,,2 z6', 'C,2 z6', 'C,2 z6'] },
+  approach: { rh: ['"Cm7"z2 "_below"d2 _e4', '"F7"z2 "_above"_b2 a4', '"Cm7"z2 "_both"=e d _e4', '"F7"z2 "_both"_b ^G A4'],
+    lh: ['C,2 z6', 'F,,2 z6', 'C,2 z6', 'F,,2 z6'] },
+  nonstop: { chart: true }
+};
+function sheetAbc(l, perLine) {
+  const sh = SHEETS[l.id];
+  if (sh.chart) {
+    const bars = P.barChords(Object.assign({}, S.ex, l.ex, { bpc: 1 })).bars.map((c) => `"${c.name}"B B B B`);
+    let s = 'X:1\nM:4/4\nL:1/4\nK:C style=rhythm\n';
+    for (let i = 0; i < bars.length; i += perLine) s += bars.slice(i, i + perLine).join(' | ') + (i + perLine >= bars.length ? ' |]' : ' |') + '\n';
+    return s;
+  }
+  let s = 'X:1\nM:4/4\nL:1/8\n' + (sh.lh ? '%%score {RH LH}\nK:C\nV:RH clef=treble\nV:LH clef=bass\n' : 'K:C\n');
+  for (let i = 0; i < sh.rh.length; i += perLine) {
+    const end = i + perLine >= sh.rh.length ? ' |]' : ' |';
+    const line = (a) => a.slice(i, i + perLine).join(' | ') + end;
+    s += sh.lh ? `[V:RH] ${line(sh.rh)}\n[V:LH] ${line(sh.lh)}\n` : line(sh.rh) + '\n';
+  }
+  return s;
+}
+let sheetW = 0;
+function renderSheets() {
+  if (!window.ABCJS) return;
+  const t = ((S.ex.key + 6) % 12) - 6;
+  document.querySelectorAll('#lgrid .sheet').forEach((el) => {
+    const l = LESSONS.find((x) => x.id === el.dataset.sheet), w = el.clientWidth;
+    if (!l || w < 100) return;
+    sheetW = w;
+    try {
+      const chart = !!SHEETS[l.id].chart;
+      ABCJS.renderAbc(el, sheetAbc(l, w >= 560 || chart ? 4 : 2), chart
+        ? { responsive: 'resize', staffwidth: Math.max(w - 8, 520), paddingleft: 2, paddingright: 2, paddingtop: 4, paddingbottom: 4 }
+        : { visualTranspose: t, staffwidth: w - 8, paddingleft: 2, paddingright: 2, paddingtop: 4, paddingbottom: 4 });
+    } catch (e) { el.textContent = ''; }
+  });
+}
+if (!window.ABCJS) $('abcjsLib')?.addEventListener('load', renderSheets, { once: true });
+const sheetRO = new ResizeObserver(() => { const el = document.querySelector('#lgrid .sheet'); if (el && Math.abs(el.clientWidth - sheetW) > 8) renderSheets(); });
+sheetRO.observe($('lgrid'));
 function lessonNotes(l) {
   if (!l.ex) return '';
   const ex = Object.assign({}, S.ex, l.ex);
   const chords = P.barChords(Object.assign({}, ex, { bpc: 1 })).bars;
   const uniq = chords.filter((c, i) => chords.findIndex((q) => q.name === c.name) === i);
-  if (usesBlues(ex)) return `Notes: ${pcNames(bluesPcs(ex))} (${KEYS[ex.key]} blues scale)`;
-  if (ex.rh === 'nonstop') return `Safe notes: ${pcNames(bluesPcs(ex))} (${KEYS[ex.key]} blues scale)`;
+  if (usesBlues(ex)) return `Notes: ${bluesNames(ex)} (${KEYS[ex.key]} blues scale)`;
+  if (ex.rh === 'nonstop') return `Safe notes: ${bluesNames(ex)} (${KEYS[ex.key]} blues scale)`;
   if (ex.rh === 'target') return 'Targets: ' + uniq.map((c) => c.name + ' ' + pcNames(P.guideTones(c))).join(' · ');
   if (ex.rh === 'approach') return 'Targets: ' + uniq.map((c) => c.name + ' ' + pcNames(c.pcs)).join(' · ');
   return '';
@@ -1420,10 +1472,12 @@ function renderLessons() {
     const on = !!l.ex && Object.keys(l.ex).every((k) => S.ex[k] === l.ex[k]);
     const notes = lessonNotes(l);
     return `<article class="lcard${on ? ' on' : ''}"><h3>${esc(l.title)}</h3><p class="when">${esc(l.mins)}</p><ul>${l.how.map((h) => `<li>${esc(h)}</li>`).join('')}</ul>` +
+      (SHEETS[l.id] ? `<div class="sheet" data-sheet="${l.id}" role="img" aria-label="Sheet music for ${esc(l.title)}"></div>` : '') +
       (notes ? `<p class="notes">${esc(notes)}</p>` : '') +
       (l.check ? `<p class="chk">Check: ${esc(l.check)}</p>` : '') + (l.tip ? `<p class="chk">${esc(l.tip)}</p>` : '') +
       (l.ex ? `<button type="button"${on ? '' : ' class="pri"'} data-l="${i}">${on ? 'Loaded' : 'Load'}</button>` : '') + '</article>';
   }).join('');
+  renderSheets();
 }
 $('lgrid').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-l]'); if (!b) return;
@@ -1453,7 +1507,7 @@ function syncControls() {
   $('chart').innerHTML = chords.map((c) => `<span>${esc(c.name)}</span>`).join('');
   const c0 = chords[0], nm = (pcs) => pcs.map((p) => KEYS[p]).join(' ');
   const uniq = chords.filter((c, i) => chords.findIndex((q) => q.name === c.name) === i);
-  $('guide').textContent = usesBlues(ex) ? `Blues scale in ${KEYS[ex.key]}: ${nm(bluesPcs(ex))}. The dots on the keyboard show where they are.`
+  $('guide').textContent = usesBlues(ex) ? `Blues scale in ${KEYS[ex.key]}: ${bluesNames(ex)}. The dots on the keyboard show where they are.`
     : ex.rh === 'guide' || ex.rh === 'target' ? `3rds and 7ths to aim for: ${uniq.map((c) => c.name + ' ' + nm(P.guideTones(c))).join(' · ')}.`
     : `Over ${c0.name}: chord tones ${nm(c0.pcs)} · scale ${nm(c0.scale)}${c0.blue.length ? ' · blue notes ' + nm(c0.blue) : ''}.`;
   if (!listening) paintKeys([], ex.split, idlePcs());
